@@ -1,0 +1,531 @@
+---
+title: "stat_438_project"
+output: html_document
+date: "2026-11-16"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+load in packages and data
+
+```{r}
+library(MASS)
+library(class)
+library(tidyverse)
+library(corrplot)
+library(ISLR2)
+library(e1071)
+library(glmnet)
+library(pls)
+library(pROC)
+library(caret)
+library(class)
+library(tree)  # for standard tree
+library(randomForest)  # for random forests and bagging
+library(gbm)  # for boosting
+library(BART)  # for BART
+library(ROSE)
+
+set.seed(1)
+#make sure you drop the id column before loading in
+data=read.csv("C:/Users/vreid/Downloads/NHANES_2009_2012_GAM_clean_noid.csv")
+data$sex=as.factor(data$sex)
+data$race=as.factor(data$race)
+data$education=as.factor(data$education)
+data$smoker=as.factor(data$smoker)
+data$phys_active=as.factor(data$phys_active)
+data$diabetes=as.factor(data$diabetes)
+train_ids=sample(nrow(data), nrow(data) * 7 / 10)
+train=data[train_ids,]
+train= ROSE(diabetes ~ ., data = train, seed = 1)$data
+test=data[-train_ids,]
+test_x=test[-13]
+train_=train
+train_$weight= ifelse(train$diabetes == "Yes", 10, 1)
+```
+
+```{r}
+table(train$diabetes)
+```
+
+# logistic regression
+
+```{r}
+mod=glm(diabetes~., data=train, family=binomial)
+summary(mod)
+probs=predict(mod, newdata=test, type = "response")
+pred=rep("No", 1156)
+pred[probs > .5] = "Yes"
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+
+roc=roc(test$diabetes, probs)
+ggroc(roc)
+auc(roc)
+
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# ridge and lasso
+
+## ridge
+
+```{r}
+set.seed(1)
+x=model.matrix(diabetes~ ., data = train)[,-1] 
+y=as.matrix(train$diabetes)
+
+ridge=cv.glmnet(x, y,nfolds=20, alpha=0, standardize=TRUE, family='binomial' )
+ridge$lambda.min
+predict(ridge, s=ridge$lambda.min, type='coefficients')
+
+matrix_test = model.matrix(diabetes ~ ., data = test)[,-1]
+pred_ridge=predict(ridge, newx=matrix_test, s=ridge$lambda.min, standardize=TRUE, type='response')
+pred=rep("No", 1156)
+pred[pred_ridge > .5] = "Yes"
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+roc=roc(test$diabetes, pred_ridge)
+ggroc(roc)
+auc(roc)
+
+
+
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+## lasso
+
+```{r}
+set.seed(1)
+x=model.matrix(diabetes~ ., data = train)[,-1] 
+y=as.matrix(train$diabetes)
+
+ridge=cv.glmnet(x, y,nfolds=30, alpha=1, standardize=TRUE, family='binomial' )
+ridge$lambda.min
+predict(ridge, s=ridge$lambda.min, type='coefficients')
+
+matrix_test = model.matrix(diabetes ~ ., data = test)[,-1]
+pred_ridge=predict(ridge, newx=matrix_test, s=ridge$lambda.min, standardize=TRUE, type='response')
+pred=rep("No", 1156)
+pred[pred_ridge > .5] = "Yes"
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+roc=roc(test$diabetes, pred_ridge)
+ggroc(roc)
+auc(roc)
+
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# lda and qda
+
+```{r}
+ldamod=lda(diabetes ~ . , data =train)
+(ldamod)
+plot(ldamod)
+pred=predict(ldamod, newdata=test, type = "response")
+table(pred$class, test$diabetes)
+mean(pred$class == test$diabetes)
+
+confusionMatrix(
+    factor(pred$class, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+pred=predict(ldamod, newdata=test)
+
+roc_lda=roc(test$diabetes, pred$posterior[, "Yes"])
+auc(roc_lda)
+
+
+qdamod=qda(diabetes ~ . , data =train)
+(qdamod)
+
+pred=predict(qdamod, newdata=test, type = "response")
+table(pred$class, test$diabetes)
+mean(pred$class == test$diabetes)
+
+confusionMatrix(
+    factor(pred$class, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+pred=predict(qdamod, newdata=test)
+
+roc_qda=roc(test$diabetes, pred$posterior[, "Yes"])
+auc(roc_qda)
+
+```
+
+# knn and nb
+
+```{r}
+set.seed(1)
+
+x=model.matrix(diabetes~ ., data = train)[,-1] 
+y=as.matrix(train$diabetes)
+matrix_test = model.matrix(diabetes ~ ., data = test)[,-1]
+
+
+knn.pred=knn(x, matrix_test, y, k = 7)
+table(knn.pred, test$diabetes)
+mean(knn.pred == test$diabetes)
+confusionMatrix(
+    factor(knn.pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+nbmod=naiveBayes(diabetes ~ . , data =train)
+(nbmod)
+
+pred=predict(nbmod, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+```{r}
+knn.pred = knn(
+  x,
+  matrix_test,
+  y,
+  k = 7,
+  prob = TRUE
+)
+
+knn_prob = attr(knn.pred, "prob")
+
+knn_prob_yes = ifelse(
+  knn.pred == "Yes",
+  knn_prob,
+  1 - knn_prob
+)
+
+roc_knn = roc(test$diabetes, knn_prob_yes)
+auc(roc_knn)
+ggroc(roc_knn)
+
+
+
+
+
+nb_prob = predict(nbmod, newdata = test, type = "raw")[,"Yes"]
+
+roc_nb = roc(test$diabetes, nb_prob)
+auc(roc_nb)
+ggroc(roc_nb)
+```
+
+# tree
+
+```{r}
+set.seed(1)
+treemod = tree(diabetes ~ ., data = train)
+summary(treemod)
+plot(treemod)
+text(treemod, pretty = 0)
+
+pred=predict(treemod, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+cv.treemod = cv.tree(treemod, FUN = prune.tree, K=200)
+plot(cv.treemod$size, cv.treemod$dev)
+plot(cv.treemod$k, cv.treemod$dev)
+
+
+pruned = prune.tree(treemod, best = 6)
+plot(pruned)
+text(pruned, pretty = 0)
+
+pred=predict(pruned, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# random forest
+
+```{r}
+set.seed(1)
+bag = randomForest(diabetes ~ ., data = train, mtry = 12, ntree = 500, importance = T)
+importance(bag)
+
+pred=predict(bag, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+rf = randomForest(diabetes ~ ., data = train, mtry = 7, ntree = 500, importance = T)
+importance(rf)
+
+
+pred=predict(rf, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+
+
+```
+
+# boosting
+
+```{r}
+set.seed(1)
+
+train_bin=train
+train_bin$diabetes=as.numeric(train_bin$diabetes)-1
+boost = gbm(diabetes~., data=train_bin,
+  distribution = 'bernoulli',
+  n.trees = 500)
+
+summary(boost, importance = TRUE)
+
+test_bin=test
+test_bin$diabetes=as.numeric(test_bin$diabetes)-1
+
+pred_prob = predict(
+  boost,
+  newdata = test_bin,
+  n.trees = 500,
+  type = "response"
+)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_bin$diabetes)
+
+mean(pred == test_bin$diabetes)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_bin$diabetes, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_bin$diabetes, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+```
+
+# bart
+
+```{r}
+fit=pbart(train_bin[-13], train_bin$diabetes, x.test = test[-13])
+
+
+fit$varcount.mean[order(fit$varcount.mean, decreasing = T)]
+
+
+pred_prob = colMeans(fit$prob.test)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_bin$diabetes)
+
+mean(pred == test_bin$diabetes)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_bin$diabetes, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_bin$diabetes, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+
+```
+
+# svm ? -- bad
+
+```{r}
+ #library(e1071)
+#svmfit=svm(diabetes ~ ., data = train, kernel = "linear",
+#cost = 10, scale = FALSE)
+#plot(svmfit, train)
+ #summary(svmfit)
+#tune.out=tune(svm, diabetes ~ ., data = train, kernel = "linear",
+#ranges = list(cost = c(0.001, 0.01, 0.1, 1, 5, 10, 100)))
+#bestmod= tune.out$best.model
+#summary(bestmod)
+#ypred =predict(bestmod, test)
+
+
+#table(ypred, test$diabetes)
+
+#mean(ypred == test$diabetes)
+
+#confusionMatrix(
+ # factor(ypred, levels = c('No','Yes')),
+  #factor(test_bin$diabetes, levels = c('No','Yes')),
+  #positive = "Yes"
+#)
+#svmfit = svm(
+ # diabetes ~ .,
+  #data = train,
+  #kernel = "linear",
+  #cost = 10,
+  #probability = TRUE
+#)
+
+```
+
+```{r}
+#tune.out=tune(svm, diabetes ~ ., data = train, kernel = "radial", gamma=1,
+#ranges = list(cost = c(0.001, 0.01, 0.1, 1, 5, 10, 100)))
+#bestmod= tune.out$best.model
+#summary(bestmod)
+#ypred =predict(bestmod, test)
+
+
+#table(ypred, test$diabetes)
+
+#mean(ypred == test$diabetes)
+
+#confusionMatrix(
+  #factor(ypred, levels = c('No','Yes')),
+  #factor(test_bin$diabetes, levels = c('No','Yes')),
+  #positive = "Yes")
+#svmfit = svm(
+ # diabetes ~ .,
+#  data = train,
+#  kernel = "linear",
+#  cost = 10, probability = TRUE)
+```
+
+# gbm
+
+```{r}
+train_x = model.matrix(diabetes ~ ., train)[,-1]
+test_x  = model.matrix(diabetes ~ ., test)[,-1]
+
+train_y = as.numeric(train$diabetes) - 1
+test_y  = as.numeric(test$diabetes) - 1
+```
+
+## xgboost
+
+```{r}
+library(xgboost)
+library(pROC)
+library(caret)
+
+dtrain = xgb.DMatrix(data = train_x, label = train_y)
+dtest  = xgb.DMatrix(data = test_x, label = test_y)
+
+params = list(
+  objective = "binary:logistic",
+  eval_metric = "auc"
+)
+
+xgb_mod = xgb.train(
+  params = params,
+  data = dtrain,
+  nrounds = 500
+)
+
+pred_prob = predict(xgb_mod, dtest)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_y)
+
+mean(pred == test_y)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_y, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_y, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+
+xgb.importance(model = xgb_mod)
+```
+
+## lightgbm
+
+```{r}
+library(lightgbm)
+
+dtrain = lgb.Dataset(
+  data = train_x,
+  label = train_y
+)
+
+params = list(
+  objective = "binary",
+  metric = "auc"
+)
+
+lgb_mod = lgb.train(
+  params = params,
+  data = dtrain,
+  nrounds = 500
+)
+
+pred_prob = predict(lgb_mod, test_x)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_y)
+
+mean(pred == test_y)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_y, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_y, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+
+lgb.importance(lgb_mod)
+
+```
