@@ -1,0 +1,687 @@
+---
+title: "stat_438_project"
+output: html_document
+date: "2026-11-16"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+load in packages and data
+
+```{r}
+library(MASS)
+library(class)
+library(tidyverse)
+library(corrplot)
+library(ISLR2)
+library(e1071)
+library(glmnet)
+library(pls)
+library(pROC)
+library(caret)
+library(class)
+library(tree)  # for standard tree
+library(randomForest)  # for random forests and bagging
+library(gbm)  # for boosting
+library(BART)  # for BART
+library(ROSE)
+
+set.seed(1)
+#make sure you drop the id column before loading in
+data=read.csv("C:/Users/vreid/Downloads/NHANES_2009_2012_GAM_clean_noid.csv")
+data$sex=as.factor(data$sex)
+data$race=as.factor(data$race)
+data$education=as.factor(data$education)
+data$smoker=as.factor(data$smoker)
+data$phys_active=as.factor(data$phys_active)
+data$diabetes=as.factor(data$diabetes)
+train_ids=sample(nrow(data), nrow(data) * 7 / 10)
+train=data[train_ids,]
+train= ROSE(diabetes ~ ., data = train, seed = 1)$data
+test=data[-train_ids,]
+test_x=test[-13]
+train_=train
+train_$weight= ifelse(train$diabetes == "Yes", 10, 1)
+```
+
+```{r}
+table(train$diabetes)
+```
+
+# logistic regression
+
+```{r}
+mod=glm(diabetes~., data=train, family=binomial)
+summary(mod)
+probs=predict(mod, newdata=test, type = "response")
+pred=rep("No", 1156)
+pred[probs > .5] = "Yes"
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+
+roc=roc(test$diabetes, probs)
+ggroc(roc)
+auc(roc)
+
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# ridge and lasso
+
+## ridge
+
+```{r}
+set.seed(1)
+x=model.matrix(diabetes~ ., data = train)[,-1] 
+y=as.matrix(train$diabetes)
+
+ridge=cv.glmnet(x, y,nfolds=20, alpha=0, standardize=TRUE, family='binomial' )
+ridge$lambda.min
+predict(ridge, s=ridge$lambda.min, type='coefficients')
+
+matrix_test = model.matrix(diabetes ~ ., data = test)[,-1]
+pred_ridge=predict(ridge, newx=matrix_test, s=ridge$lambda.min, standardize=TRUE, type='response')
+pred=rep("No", 1156)
+pred[pred_ridge > .5] = "Yes"
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+roc=roc(test$diabetes, pred_ridge)
+ggroc(roc)
+auc(roc)
+
+
+
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+## lasso
+
+```{r}
+set.seed(1)
+x=model.matrix(diabetes~ ., data = train)[,-1] 
+y=as.matrix(train$diabetes)
+
+ridge=cv.glmnet(x, y,nfolds=30, alpha=1, standardize=TRUE, family='binomial' )
+ridge$lambda.min
+predict(ridge, s=ridge$lambda.min, type='coefficients')
+
+matrix_test = model.matrix(diabetes ~ ., data = test)[,-1]
+pred_ridge=predict(ridge, newx=matrix_test, s=ridge$lambda.min, standardize=TRUE, type='response')
+pred=rep("No", 1156)
+pred[pred_ridge > .5] = "Yes"
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+roc=roc(test$diabetes, pred_ridge)
+ggroc(roc)
+auc(roc)
+
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# lda and qda
+
+```{r}
+ldamod=lda(diabetes ~ . , data =train)
+(ldamod)
+plot(ldamod)
+pred=predict(ldamod, newdata=test, type = "response")
+table(pred$class, test$diabetes)
+mean(pred$class == test$diabetes)
+
+confusionMatrix(
+    factor(pred$class, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+qdamod=qda(diabetes ~ . , data =train)
+(qdamod)
+
+pred=predict(qdamod, newdata=test, type = "response")
+table(pred$class, test$diabetes)
+mean(pred$class == test$diabetes)
+
+confusionMatrix(
+    factor(pred$class, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# knn and nb
+
+```{r}
+set.seed(1)
+
+x=model.matrix(diabetes~ ., data = train)[,-1] 
+y=as.matrix(train$diabetes)
+matrix_test = model.matrix(diabetes ~ ., data = test)[,-1]
+
+
+knn.pred=knn(x, matrix_test, y, k = 1)
+table(knn.pred, test$diabetes)
+mean(knn.pred == test$diabetes)
+confusionMatrix(
+    factor(knn.pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+nbmod=naiveBayes(diabetes ~ . , data =train)
+(nbmod)
+
+pred=predict(nbmod, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# tree
+
+```{r}
+set.seed(1)
+treemod = tree(diabetes ~ ., data = train)
+summary(treemod)
+plot(treemod)
+text(treemod, pretty = 0)
+
+pred=predict(treemod, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+cv.treemod = cv.tree(treemod, FUN = prune.tree, K=200)
+plot(cv.treemod$size, cv.treemod$dev)
+plot(cv.treemod$k, cv.treemod$dev)
+
+
+pruned = prune.tree(treemod, best = 6)
+plot(pruned)
+text(pruned, pretty = 0)
+
+pred=predict(pruned, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+```
+
+# random forest
+
+```{r}
+set.seed(1)
+bag = randomForest(diabetes ~ ., data = train, mtry = 12, ntree = 500, importance = T)
+importance(bag)
+
+pred=predict(bag, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+rf = randomForest(diabetes ~ ., data = train, mtry = 7, ntree = 500, importance = T)
+importance(rf)
+
+
+pred=predict(rf, newdata=test, type = "class")
+table(pred, test$diabetes)
+mean(pred == test$diabetes)
+confusionMatrix(
+    factor(pred, levels = c("No","Yes")),
+    factor(test$diabetes, levels = c("No","Yes")),
+    positive = "Yes"
+)
+
+
+
+
+```
+
+# boosting
+
+```{r}
+set.seed(1)
+
+train_bin=train
+train_bin$diabetes=as.numeric(train_bin$diabetes)-1
+boost = gbm(diabetes~., data=train_bin,
+  distribution = 'bernoulli',
+  n.trees = 500)
+
+summary(boost, importance = TRUE)
+
+test_bin=test
+test_bin$diabetes=as.numeric(test_bin$diabetes)-1
+
+pred_prob = predict(
+  boost,
+  newdata = test_bin,
+  n.trees = 500,
+  type = "response"
+)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_bin$diabetes)
+
+mean(pred == test_bin$diabetes)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_bin$diabetes, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_bin$diabetes, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+```
+
+# bart
+
+```{r}
+fit=pbart(train_bin[-13], train_bin$diabetes, x.test = test[-13])
+
+
+fit$varcount.mean[order(fit$varcount.mean, decreasing = T)]
+
+
+pred_prob = colMeans(fit$prob.test)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_bin$diabetes)
+
+mean(pred == test_bin$diabetes)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_bin$diabetes, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_bin$diabetes, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+
+```
+
+# svm ? -- bad
+
+```{r}
+library(ggplot2)
+
+# outcome must be a factor with "Yes" as the positive class
+train$diabetes <- factor(train$diabetes, levels = c("No", "Yes"))
+test$diabetes  <- factor(test$diabetes,  levels = c("No", "Yes"))
+
+# quick fit (scaling on by default)
+svmfit <- svm(diabetes ~ ., data = train, kernel = "linear", cost = 10)
+summary(svmfit)
+# plot(svmfit, train, bmi ~ age)   # use two of your own predictors
+
+# tune cost with reproducible CV
+set.seed(123)
+tune.out <- tune(svm, diabetes ~ ., data = train, kernel = "linear",
+                 ranges = list(cost = c(0.001, 0.01, 0.1, 1, 5, 10, 100)))
+summary(tune.out)
+bestmod <- tune.out$best.model
+
+# class predictions and evaluation
+ypred <- predict(bestmod, test)
+table(Predicted = ypred, Actual = test$diabetes)
+mean(ypred == test$diabetes)
+confusionMatrix(ypred, test$diabetes, positive = "Yes")
+
+# refit with the tuned cost to get probabilities
+svm_prob <- svm(diabetes ~ ., data = train, kernel = "linear",
+                cost = tune.out$best.parameters$cost, probability = TRUE)
+pred_prob <- predict(svm_prob, test, probability = TRUE)
+
+# probability of the positive class ("Yes"), selected by column name
+p_yes <- attr(pred_prob, "probabilities")[, "Yes"]
+
+# ROC / AUC
+roc_svm <- roc(response  = test$diabetes,
+               predictor = p_yes,
+               levels    = c("No", "Yes"),
+               direction = "<")
+auc(roc_svm)
+ggroc(roc_svm, colour = "steelblue", size = 1) +
+  geom_abline(slope = 1, intercept = 1, linetype = "dashed", colour = "grey50") +
+  labs(title = paste0("SVM ROC curve (AUC = ", round(auc(roc_svm), 3), ")"),
+       x = "Specificity", y = "Sensitivity") +
+  theme_minimal()
+```
+
+```{r}
+#tune.out=tune(svm, diabetes ~ ., data = train, kernel = "radial", gamma=1,
+#ranges = list(cost = c(0.001, 0.01, 0.1, 1, 5, 10, 100)))
+#bestmod= tune.out$best.model
+#summary(bestmod)
+#ypred =predict(bestmod, test)
+
+
+#table(ypred, test$diabetes)
+
+#mean(ypred == test$diabetes)
+
+#confusionMatrix(
+  #factor(ypred, levels = c('No','Yes')),
+  #factor(test_bin$diabetes, levels = c('No','Yes')),
+  #positive = "Yes")
+#svmfit = svm(
+ # diabetes ~ .,
+#  data = train,
+#  kernel = "linear",
+#  cost = 10, probability = TRUE)
+```
+
+#gbm
+
+```{r}
+train_x = model.matrix(diabetes ~ ., train)[,-1]
+test_x  = model.matrix(diabetes ~ ., test)[,-1]
+
+train_y = as.numeric(train$diabetes) - 1
+test_y  = as.numeric(test$diabetes) - 1
+```
+
+## xgboost
+
+```{r}
+library(xgboost)
+library(pROC)
+library(caret)
+
+dtrain = xgb.DMatrix(data = train_x, label = train_y)
+dtest  = xgb.DMatrix(data = test_x, label = test_y)
+
+params = list(
+  objective = "binary:logistic",
+  eval_metric = "auc"
+)
+
+xgb_mod = xgb.train(
+  params = params,
+  data = dtrain,
+  nrounds = 500
+)
+
+pred_prob = predict(xgb_mod, dtest)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_y)
+
+mean(pred == test_y)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_y, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_y, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+
+xgb.importance(model = xgb_mod)
+```
+
+## lightgbm
+
+```{r}
+library(lightgbm)
+
+dtrain = lgb.Dataset(
+  data = train_x,
+  label = train_y
+)
+
+params = list(
+  objective = "binary",
+  metric = "auc"
+)
+
+lgb_mod = lgb.train(
+  params = params,
+  data = dtrain,
+  nrounds = 500
+)
+
+pred_prob = predict(lgb_mod, test_x)
+
+pred = ifelse(pred_prob > 0.5, 1, 0)
+
+table(pred, test_y)
+
+mean(pred == test_y)
+
+confusionMatrix(
+  factor(pred, levels = c(0,1)),
+  factor(test_y, levels = c(0,1)),
+  positive = "1"
+)
+
+roc_obj = roc(test_y, pred_prob)
+auc(roc_obj)
+ggroc(roc_obj)
+
+lgb.importance(lgb_mod)
+
+```
+
+# EDA
+
+```{r}
+# =============================================================
+# EDA: NHANES 2009-2012 (clean extract) -- diabetes, BP, BMI, etc.
+# Columns: id, sbp, dbp, age, bmi, income_poverty_ratio, total_chol,
+#          sleep_hrs, sex, race, education, smoker, phys_active, diabetes
+# =============================================================
+# install.packages(c("tidyverse","skimr","corrplot","mgcv","broom","pROC"))
+library(tidyverse)
+library(skimr)
+library(corrplot)
+library(mgcv)
+library(broom)
+
+theme_set(theme_minimal(base_size = 12))
+
+# ---- 1. Load & types ------------------------------------------------------
+nh <- read_csv("NHANES_2009_2012_GAM_clean.csv", show_col_types = FALSE) |>
+  mutate(
+    sex         = factor(sex),
+    race        = factor(race, levels = c("White","Black","Hispanic","Mexican","Other")),
+    education   = factor(education,
+                         levels = c("8th Grade","9 - 11th Grade","High School",
+                                    "Some College","College Grad")),
+    smoker      = factor(smoker, levels = c("No","Yes")),
+    phys_active = factor(phys_active, levels = c("No","Yes")),
+    diabetes    = factor(diabetes, levels = c("No","Yes")),
+    diab01      = as.integer(diabetes == "Yes")
+  )
+
+num_vars <- c("sbp","dbp","age","bmi","income_poverty_ratio","total_chol","sleep_hrs")
+
+# ---- 2. Structure, missingness, duplicates -------------------------------
+glimpse(nh)
+skim(nh)
+sum(is.na(nh)); sum(duplicated(nh$id))
+
+# Top-/bottom-coding and odd values worth knowing about
+nh |> summarise(
+  pct_income_at_5   = mean(income_poverty_ratio == 5),   # top-coded at 5
+  pct_age_at_80     = mean(age == 80),                   # top-coded at 80
+  n_dbp_lt40        = sum(dbp < 40),                     # implausibly low
+  n_bmi_gt50        = sum(bmi > 50),
+  n_chol_gt9        = sum(total_chol > 9),
+  n_sbp_gt200       = sum(sbp > 200)
+)
+
+# ---- 3. Univariate distributions -----------------------------------------
+nh |>
+  pivot_longer(all_of(num_vars)) |>
+  ggplot(aes(value)) +
+  geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
+  facet_wrap(~name, scales = "free") +
+  labs(title = "Distributions of numeric variables")
+
+nh |>
+  select(sex, race, education, smoker, phys_active, diabetes) |>
+  pivot_longer(everything()) |>
+  count(name, value) |>
+  group_by(name) |> mutate(pct = n / sum(n)) |>
+  ggplot(aes(pct, reorder(value, pct))) +
+  geom_col(fill = "steelblue") +
+  facet_wrap(~name, scales = "free_y") +
+  scale_x_continuous(labels = scales::percent) +
+  labs(title = "Categorical variables", x = NULL, y = NULL)
+
+# Sleep is integer-valued -> look at it as counts
+count(nh, sleep_hrs)
+
+# ---- 4. Correlations ------------------------------------------------------
+cor_mat <- cor(nh[num_vars], method = "spearman")
+round(cor_mat, 2)
+corrplot(cor_mat, method = "color", type = "upper", addCoef.col = "black",
+         tl.col = "black", number.cex = 0.7)
+
+# ---- 5. Diabetes prevalence by predictor ---------------------------------
+prev <- function(data, var) {
+  data |>
+    group_by({{ var }}) |>
+    summarise(n = n(), prevalence = mean(diab01), .groups = "drop")
+}
+
+nh <- nh |>
+  mutate(
+    age_grp   = cut(age, c(17,29,39,49,59,69,80)),
+    bmi_grp   = cut(bmi, c(0,18.5,25,30,35,40,Inf),
+                    labels = c("<18.5","18.5-25","25-30","30-35","35-40","40+")),
+    inc_grp   = cut(income_poverty_ratio, c(-Inf,1,2,3,4,Inf),
+                    labels = c("<1","1-2","2-3","3-4","4-5")),
+    sleep_grp = cut(sleep_hrs, c(0,5,6,7,8,Inf),
+                    labels = c("<=5","6","7","8","9+"))
+  )
+
+prev(nh, age_grp); prev(nh, bmi_grp); prev(nh, inc_grp); prev(nh, sleep_grp)
+prev(nh, race); prev(nh, education); prev(nh, smoker); prev(nh, phys_active)
+
+nh |>
+  pivot_longer(c(age_grp, bmi_grp, inc_grp, sleep_grp, race, education,
+                 smoker, phys_active, sex),
+               names_to = "var", values_to = "level") |>
+  group_by(var, level) |>
+  summarise(prev = mean(diab01), n = n(), .groups = "drop") |>
+  ggplot(aes(level, prev)) +
+  geom_col(fill = "firebrick") +
+  facet_wrap(~var, scales = "free_x") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Diabetes prevalence by group", x = NULL, y = "Prevalence") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# ---- 6. Numeric predictors by diabetes status ----------------------------
+nh |>
+  pivot_longer(all_of(num_vars)) |>
+  ggplot(aes(diabetes, value, fill = diabetes)) +
+  geom_boxplot(show.legend = FALSE) +
+  facet_wrap(~name, scales = "free_y") +
+  labs(title = "Numeric variables by diabetes status")
+
+nh |> group_by(diabetes) |> summarise(across(all_of(num_vars), mean)) |> print()
+
+# ---- 7. Interesting relationships ----------------------------------------
+# (a) Blood pressure vs age by sex: SBP rises faster in women; lines cross ~60
+ggplot(nh, aes(age, sbp, colour = sex)) +
+  geom_point(alpha = .08) + geom_smooth(method = "gam", formula = y ~ s(x)) +
+  labs(title = "Systolic BP vs age, by sex")
+
+# (b) DBP is NOT monotone with age: peaks ~50s then falls (stiffening arteries)
+ggplot(nh, aes(age, dbp)) +
+  geom_point(alpha = .08) + geom_smooth(method = "gam", formula = y ~ s(x)) +
+  labs(title = "Diastolic BP vs age")
+
+# (c) Total cholesterol vs age: rises to ~50s then falls
+ggplot(nh, aes(age, total_chol)) +
+  geom_point(alpha = .08) + geom_smooth(method = "gam", formula = y ~ s(x)) +
+  labs(title = "Total cholesterol vs age")
+
+# (d) Diabetes vs BMI, split by physical activity
+nh |>
+  group_by(bmi_grp, phys_active) |>
+  summarise(prev = mean(diab01), n = n(), .groups = "drop") |>
+  ggplot(aes(bmi_grp, prev, fill = phys_active)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Diabetes prevalence by BMI and physical activity")
+
+# (e) Socioeconomic gradient: education <-> income <-> activity <-> smoking
+nh |> group_by(education) |>
+  summarise(income = mean(income_poverty_ratio),
+            pct_active = mean(phys_active == "Yes"),
+            pct_smoker = mean(smoker == "Yes"),
+            mean_bmi   = mean(bmi),
+            diabetes   = mean(diab01))
+
+# (f) Sleep: possible U-shape with diabetes
+nh |> group_by(sleep_hrs) |>
+  summarise(n = n(), prev = mean(diab01)) |>
+  filter(n >= 30) |>
+  ggplot(aes(sleep_hrs, prev)) + geom_line() + geom_point(aes(size = n)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Diabetes prevalence by sleep hours (n >= 30)")
+
+# ---- 8. Quick multivariable check (logistic + GAM) ------------------------
+fit_glm <- glm(diab01 ~ age + bmi + income_poverty_ratio + total_chol +
+                 sleep_hrs + sbp + dbp + sex + race + smoker +
+                 phys_active + education,
+               data = nh, family = binomial)
+tidy(fit_glm, exponentiate = TRUE, conf.int = TRUE) |>
+  mutate(across(where(is.numeric), ~ round(.x, 3))) |> print(n = Inf)
+
+fit_gam <- gam(diab01 ~ s(age) + s(bmi) + s(income_poverty_ratio) +
+                 s(total_chol) + s(sleep_hrs, k = 6) + s(sbp) +
+                 sex + race + smoker + phys_active,
+               data = nh, family = binomial, method = "REML")
+summary(fit_gam)
+plot(fit_gam, pages = 1, shade = TRUE, scale = 0)
+
+AIC(fit_glm, fit_gam)
+
+# ---- 9. Check outliers / influential points -------------------------------
+nh |> filter(dbp < 40) |> select(id, sbp, dbp, age, diabetes) |> head(20)
+nh |> filter(bmi > 50)  |> select(id, bmi, age, diabetes) |> head(20)
+```
